@@ -72,6 +72,8 @@ npm test
 
 This runs the complete Playwright system suite in `tests/pulse-orders.spec.ts`. The runner starts the application on a free local port and uses `test-results/pulse-orders.sqlite`, separate from the normal order database. It runs in desktop Chromium, mobile Chromium, Firefox, desktop WebKit, and iPhone WebKit.
 
+The suite currently has 39 test cases across those five browser projects (195 total test executions).
+
 The suite covers Consumer order creation and input validation, language switching, read-only quantity controls and cart limits (1–50 per category), confirmation and payment text, order history and privacy, API error handling, idempotency and local-origin protections, and Driver login/logout, online dispatch, countdown expiry, acceptance, active-order limits, completion confirmation, missed orders, and persistence across server restarts.
 
 Install browser binaries if needed:
