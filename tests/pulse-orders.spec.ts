@@ -33,10 +33,15 @@ test.describe('Pulse Logistics pickup orders', () => {
     await expect(quantity).toHaveValue('1');
     await expect(decrease).toHaveClass(/qty-animating/);
     await expect(decrease).not.toHaveClass(/qty-animating/);
+    await expect(decrease).not.toHaveCSS('background-color', 'rgb(231, 237, 250)');
+    await expect(decrease).not.toHaveCSS('background-color', 'rgb(215, 226, 248)');
 
     await increase.click();
     await expect(quantity).toHaveValue('2');
     await expect(increase).toHaveClass(/qty-animating/);
+    await expect(increase).not.toHaveClass(/qty-animating/);
+    await expect(increase).not.toHaveCSS('background-color', 'rgb(231, 237, 250)');
+    await expect(increase).not.toHaveCSS('background-color', 'rgb(215, 226, 248)');
   });
 
   test('normalizes invalid quantity values and keeps the cart in-range', async ({ page }) => {
@@ -321,6 +326,24 @@ test.describe('Pulse Logistics pickup orders', () => {
     await page.goto('/driver');
     await expect(page.locator('html')).toHaveCSS('touch-action', 'manipulation');
     await expect(page.locator('#username')).toHaveCSS('font-size', '16px');
+  });
+
+  test('clears interaction feedback after quantity and dropdown clicks', async ({ page }) => {
+    await page.goto('/');
+
+    const increase = page.getByRole('button', { name: 'Increase quantity' });
+    await increase.click();
+    await expect(page.locator('#qty')).toHaveValue('2');
+    await expect(increase).not.toHaveCSS('background-color', 'rgb(231, 237, 250)');
+    await expect(increase).not.toHaveCSS('background-color', 'rgb(215, 226, 248)');
+
+    const bottleType = page.locator('.select-trigger').first();
+    await bottleType.click();
+    await expect(bottleType).toHaveAttribute('aria-expanded', 'true');
+    await page.locator('.select-option').first().click();
+    await expect(bottleType).toHaveAttribute('aria-expanded', 'false');
+    await expect(bottleType).not.toHaveCSS('background-color', 'rgb(231, 237, 250)');
+    await expect(bottleType).not.toHaveCSS('background-color', 'rgb(215, 226, 248)');
   });
 
   test('stacks split address fields on narrow screens', async ({ page }) => {

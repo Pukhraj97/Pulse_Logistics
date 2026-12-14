@@ -21,7 +21,8 @@
             --shadow: 0 8px 24px rgba(9, 30, 66, 0.15);
             --radius: 12px;
         }
-        html { touch-action: manipulation; }
+        html { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+        button, [role="option"] { -webkit-tap-highlight-color: transparent; }
 
         * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 
@@ -220,7 +221,10 @@
         .select-trigger[aria-expanded="true"]::after {
             transform: translateY(-20%) rotate(225deg);
         }
-        .select-trigger:hover { border-color: #aab6c6; }
+        @media (hover: hover) and (pointer: fine) {
+            .select-trigger:hover { border-color: #aab6c6; }
+            .select-option:hover { background: #f2f5fa; }
+        }
         .select-trigger:focus-visible {
             outline: 3px solid rgba(0, 82, 204, 0.14);
             outline-offset: 1px;
@@ -249,7 +253,7 @@
             cursor: pointer;
             font-size: 0.9rem;
         }
-        .select-option:hover, .select-option.is-active { background: #f2f5fa; }
+        .select-option.is-active { background: #f2f5fa; }
         .select-option[aria-selected="true"] {
             background: #eaf1ff;
             color: var(--primary);
@@ -313,8 +317,6 @@
             flex: 1;
             transition: background-color 0.16s ease, color 0.16s ease;
         }
-        .qty-btn:hover { background: #e7edfa; }
-        .qty-btn:active { background: #d7e2f8; }
         .qty-btn.qty-animating { animation: qty-button-feedback 260ms ease-out; }
         @keyframes qty-button-feedback {
             35% { transform: scale(0.82) rotate(var(--qty-rotation)); }
