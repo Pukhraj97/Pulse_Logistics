@@ -16,6 +16,19 @@ const pickupSlots = new Set([
 const offerWindowSeconds = 60;
 const offerWindowMs = offerWindowSeconds * 1000;
 const driverCredentials = { username: 'James', password: 'genius' };
+const maxAddressSuggestionRequestsPerDay = parseNonNegativeInteger(
+  process.env.HERE_MAX_SUGGESTIONS_PER_DAY,
+  100,
+);
+const addressSuggestionCache = new Map();
+const addressSuggestionCacheTtlMs = 5 * 60 * 1000;
+
+function parseNonNegativeInteger(value, fallback) {
+  const normalized = typeof value === 'string' ? value.trim() : '';
+  if (!/^\d+$/.test(normalized)) return fallback;
+  const parsed = Number(normalized);
+  return Number.isSafeInteger(parsed) ? parsed : fallback;
+}
 
 class ApiError extends Error {
   constructor(status, message) {
@@ -854,6 +867,134 @@ function isAllowedLocalHost(hostHeader) {
   return !match[2] || (Number(match[2]) >= 1 && Number(match[2]) <= 65535);
 }
 
+function mapHereAddressSuggestion(item) {
+  const address = item && item.address && typeof item.address === 'object' ? item.address : {};
+  const streetName = typeof address.street === 'string' ? address.street.trim() : '';
+  const houseNumber = typeof address.houseNumber === 'string' ? address.houseNumber.trim() : '';
+  const street = [streetName, houseNumber].filter(Boolean).join(' ');
+  const zipCode = typeof address.postalCode === 'string' ? address.postalCode.trim() : '';
+  const label = typeof address.label === 'string' ? address.label.trim() : '';
+  if (!streetName || !street || !label || !/^[0-9]{5}$/.test(zipCode)) return null;
+  return {
+    id: typeof item.id === 'string' && item.id ? item.id : label,
+    label,
+    street,
+    streetName,
+    houseNumber,
+    zipCode,
+  };
+}
+
+function getCachedAddressSuggestions(cacheKey) {
+  const cached = addressSuggestionCache.get(cacheKey);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    addressSuggestionCache.delete(cacheKey);
+    return null;
+  }
+  return cached.data;
+}
+
+function cacheAddressSuggestions(cacheKey, data) {
+  if (addressSuggestionCache.size >= 250) {
+    const oldestKey = addressSuggestionCache.keys().next().value;
+    if (oldestKey) addressSuggestionCache.delete(oldestKey);
+  }
+  addressSuggestionCache.set(cacheKey, { data, expiresAt: Date.now() + addressSuggestionCacheTtlMs });
+}
+
+async function reserveAddressSuggestionRequest() {
+  const usageDate = new Date().toISOString().slice(0, 10);
+  const client = await database.connect();
+  try {
+    await client.query('BEGIN IMMEDIATE');
+    await client.query('DELETE FROM address_suggestion_usage WHERE usage_date < $1', [usageDate]);
+    const existing = await client.query(
+      'SELECT request_count FROM address_suggestion_usage WHERE usage_date = $1',
+      [usageDate],
+    );
+    const requestCount = existing.rowCount ? Number(existing.rows[0].request_count) : 0;
+    if (requestCount >= maxAddressSuggestionRequestsPerDay) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    if (existing.rowCount) {
+      await client.query(
+        'UPDATE address_suggestion_usage SET request_count = $1 WHERE usage_date = $2',
+        [requestCount + 1, usageDate],
+      );
+    } else {
+      await client.query(
+        'INSERT INTO address_suggestion_usage (usage_date, request_count) VALUES ($1, $2)',
+        [usageDate, 1],
+      );
+    }
+    await client.query('COMMIT');
+    return true;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Preserve the original database error.
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function getAddressSuggestions(url, response) {
+  const query = (url.searchParams.get('q') || '').trim();
+  if (!query || query.length < 3) return sendJson(response, 200, { data: [] });
+  if (query.length > 100) return sendJson(response, 400, { error: 'Address query is too long' });
+
+  const apiKey = typeof process.env.HERE_API_KEY === 'string' ? process.env.HERE_API_KEY.trim() : '';
+  if (!apiKey) return sendJson(response, 200, { data: [] });
+
+  const language = url.searchParams.get('lang') === 'en' ? 'en' : 'de';
+  const cacheKey = `${language}:${query.toLowerCase()}`;
+  const cached = getCachedAddressSuggestions(cacheKey);
+  if (cached) return sendJson(response, 200, { data: cached, cached: true });
+  try {
+    if (!await reserveAddressSuggestionRequest()) {
+      return sendJson(response, 429, {
+        error: 'Address suggestion daily limit reached',
+        code: 'ADDRESS_SUGGESTIONS_DAILY_LIMIT',
+      });
+    }
+  } catch (error) {
+    console.error('Failed to reserve address suggestion usage:', error);
+    return sendJson(response, 503, { error: 'Address suggestions are unavailable' });
+  }
+
+  const providerUrl = new URL('https://autocomplete.search.hereapi.com/v1/autocomplete');
+  providerUrl.searchParams.set('q', query);
+  providerUrl.searchParams.set('in', 'countryCode:DEU');
+  providerUrl.searchParams.set('lang', language);
+  providerUrl.searchParams.set('limit', '5');
+  providerUrl.searchParams.set('apiKey', apiKey);
+
+  try {
+    const providerResponse = await fetch(providerUrl, {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!providerResponse.ok) {
+      console.error(`HERE address suggestions returned HTTP ${providerResponse.status}`);
+      return sendJson(response, 502, { error: 'Address suggestions are unavailable' });
+    }
+    const payload = await providerResponse.json();
+    const data = Array.isArray(payload.items)
+      ? payload.items.map(mapHereAddressSuggestion).filter(Boolean)
+      : [];
+    cacheAddressSuggestions(cacheKey, data);
+    return sendJson(response, 200, { data });
+  } catch (error) {
+    console.error('Failed to fetch HERE address suggestions:', error);
+    return sendJson(response, 502, { error: 'Address suggestions are unavailable' });
+  }
+}
+
 function isAllowedApiOrigin(request) {
   const origin = request.headers.origin;
   if (origin === undefined) return request.headers['sec-fetch-site'] !== 'cross-site';
@@ -879,6 +1020,10 @@ async function handleRequest(request, response) {
   if (url.pathname === '/health') return sendJson(response, 200, { status: 'ok' });
   if (url.pathname.startsWith('/api/') && !isAllowedApiOrigin(request)) {
     return sendJson(response, 403, { error: 'Cross-origin API requests are not allowed' });
+  }
+  if (url.pathname === '/api/address-suggestions') {
+    if (request.method !== 'GET') return sendJson(response, 405, { error: 'Method not allowed' });
+    return getAddressSuggestions(url, response);
   }
   if (url.pathname === '/api/drivers/login') {
     if (request.method !== 'POST') return sendJson(response, 405, { error: 'Method not allowed' });

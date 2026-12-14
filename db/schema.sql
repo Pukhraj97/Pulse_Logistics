@@ -58,3 +58,8 @@ CREATE TABLE IF NOT EXISTS driver_order_offers (
 
 CREATE INDEX IF NOT EXISTS driver_order_offers_pending
   ON driver_order_offers(driver_id, status, expires_at);
+
+CREATE TABLE IF NOT EXISTS address_suggestion_usage (
+  usage_date TEXT PRIMARY KEY,
+  request_count INTEGER NOT NULL CHECK (request_count >= 0)
+);

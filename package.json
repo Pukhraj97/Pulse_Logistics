@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "description": "Pulse Logistics bottle pickup form, API, and local database.",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "start": "node app/server.js",
     "test": "node scripts/run-playwright.js",

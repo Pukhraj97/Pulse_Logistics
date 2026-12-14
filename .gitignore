@@ -3,3 +3,6 @@ app/data/
 test-results/
 playwright-report/
 playwright/.cache/
+.env
+.env.*
+!.env.example

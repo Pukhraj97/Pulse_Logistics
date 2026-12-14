@@ -20,6 +20,8 @@ export default defineConfig({
     env: {
       PORT: String(port),
       PULSE_DB_PATH: './test-results/pulse-orders.sqlite',
+      HERE_API_KEY: 'test-key',
+      HERE_MAX_SUGGESTIONS_PER_DAY: '0',
     },
     reuseExistingServer: false,
   },

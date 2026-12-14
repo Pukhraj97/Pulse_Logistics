@@ -11,6 +11,8 @@ npm install
 npm start
 ```
 
+Set `HERE_API_KEY` before `npm start` to enable German address suggestions in the Consumer app. Suggestions are requested after three characters and the existing manual address entry remains available when the key is not configured or the service is unavailable.
+
 Open <http://localhost:4174>. The main page supports English and German; add bottle categories with the `−`/`+` controls, then enter customer details and choose a pickup time to submit an order. The quantity display is read-only and cannot be typed into or text-selected. Clicking the `✕` beside a cart item opens a localized confirmation dialog; the item is removed only after confirmation.
 
 Orders are stored in `app/data/pickup-orders.sqlite`. The database and `app/data` directory are created on first start, and orders persist across server restarts. The app uses `sql.js` and does not require Docker or a separate database server. Set `PORT` to change the listening port, or `PULSE_DB_PATH` to select a different database file.

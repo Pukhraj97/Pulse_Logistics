@@ -195,7 +195,8 @@ test.describe('Pulse Logistics pickup orders', () => {
     await expect(page.getByRole('combobox', { name: 'Pickup Time Slot *' })).toContainText('Select a pickup time');
     await page.getByLabel('First Name *').fill('Alex');
     await page.getByLabel('Last Name *').fill('Example');
-    await page.getByLabel('Street & House Number *').fill('Main Street 1');
+    await page.getByLabel('Street *').fill('Main Street');
+    await page.getByLabel('House Number *').fill('1');
     await page.getByLabel('ZIP Code (PLZ) *').fill('10115');
     await page.getByLabel('Mobile Phone Number *').fill('+49 151 12345678');
     await page.getByLabel('IBAN *').fill('DE89370400440532013000');
@@ -246,7 +247,8 @@ test.describe('Pulse Logistics pickup orders', () => {
     await page.goBack();
     await expect(page.getByRole('heading', { name: '1. Bottle Selection' })).toBeVisible();
     expect(await page.locator('#fname').getAttribute('maxlength')).toBe('100');
-    expect(await page.locator('#street').getAttribute('maxlength')).toBe('200');
+    expect(await page.locator('#street').getAttribute('maxlength')).toBe('180');
+    expect(await page.locator('#houseNumber').getAttribute('maxlength')).toBe('20');
     expect(await page.locator('#zip').getAttribute('autocomplete')).toBe('postal-code');
     expect(await page.locator('#phone').getAttribute('autocomplete')).toBe('tel');
     expect(submittedOrder).toEqual({
@@ -261,6 +263,77 @@ test.describe('Pulse Logistics pickup orders', () => {
       pickupTimeSlot: '10:00-11:00',
       items: [{ type: 'pet', quantity: 2 }],
     });
+  });
+
+  test('selects an address suggestion and fills the street and ZIP fields', async ({ page }) => {
+    let suggestionQuery = '';
+    await page.route('**/api/address-suggestions**', async (route) => {
+      suggestionQuery = new URL(route.request().url()).searchParams.get('q') || '';
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: [{
+            id: 'here:address:oberfeldstrasse-12',
+            label: 'Oberfeldstraße 12, 10115 Berlin, Deutschland',
+            street: 'Oberfeldstraße 12',
+            streetName: 'Oberfeldstraße',
+            houseNumber: '12',
+            zipCode: '10115',
+          }],
+        }),
+      });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Hinzufügen' }).click();
+    await page.getByRole('button', { name: 'Weiter zur Adresse' }).click();
+    const street = page.getByLabel('Straße *');
+    const houseNumber = page.getByLabel('Hausnummer *');
+    await street.fill('Oberfeld');
+
+    await expect(page.getByRole('option', { name: 'Oberfeldstraße 12, 10115 Berlin, Deutschland' })).toBeVisible();
+    await expect(street).toHaveAttribute('aria-expanded', 'true');
+    await street.press('ArrowDown');
+    await street.press('Enter');
+
+    await expect(street).toHaveValue('Oberfeldstraße');
+    await expect(houseNumber).toHaveValue('12');
+    await expect(page.getByLabel('Postleitzahl (PLZ) *')).toHaveValue('10115');
+    await expect(street).toHaveAttribute('aria-expanded', 'false');
+    expect(suggestionQuery).toBe('Oberfeld');
+  });
+
+  test('blocks address suggestions after the daily budget is exhausted', async ({ request }) => {
+    const response = await request.get('/api/address-suggestions?q=Oberfeld&lang=de');
+    expect(response.status()).toBe(429);
+    await expect(response.json()).resolves.toEqual({
+      error: 'Address suggestion daily limit reached',
+      code: 'ADDRESS_SUGGESTIONS_DAILY_LIMIT',
+    });
+  });
+
+  test('prevents double-tap zoom in the Consumer and Driver apps', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('html')).toHaveCSS('touch-action', 'manipulation');
+    await expect(page.locator('#street')).toHaveCSS('font-size', '16px');
+
+    await page.goto('/driver');
+    await expect(page.locator('html')).toHaveCSS('touch-action', 'manipulation');
+    await expect(page.locator('#username')).toHaveCSS('font-size', '16px');
+  });
+
+  test('keeps split address fields aligned on narrow screens', async ({ page }) => {
+    await page.setViewportSize({ width: 338, height: 800 });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Hinzufügen' }).click();
+    await page.getByRole('button', { name: 'Weiter zur Adresse' }).click();
+
+    const fieldTops = await page.evaluate(() => ({
+      street: document.getElementById('street')!.getBoundingClientRect().top,
+      houseNumber: document.getElementById('houseNumber')!.getBoundingClientRect().top,
+    }));
+    expect(Math.abs(fieldTops.street - fieldTops.houseNumber)).toBeLessThanOrEqual(1);
   });
 
   test('keeps main page typography consistent and card width responsive', async ({ page }) => {
@@ -416,7 +489,8 @@ test.describe('Pulse Logistics pickup orders', () => {
     await page.getByRole('button', { name: 'Proceed to Address' }).click();
     await page.getByLabel('First Name *').fill('Alex');
     await page.getByLabel('Last Name *').fill('Example');
-    await page.getByLabel('Street & House Number *').fill('Main Street 1');
+    await page.getByLabel('Street *').fill('Main Street');
+    await page.getByLabel('House Number *').fill('1');
     await page.getByLabel('ZIP Code (PLZ) *').fill('10115');
     await page.getByLabel('Mobile Phone Number *').fill('+49 151 12345678');
     await page.getByLabel('IBAN *').fill('DE89370400440532013000');
@@ -591,6 +665,37 @@ test.describe('Pulse Logistics pickup orders', () => {
     }));
     expect(retrieved).not.toHaveProperty('iban');
     expect(retrieved).not.toHaveProperty('customer');
+  });
+
+  test('shows localized required messages for empty driver login fields', async ({ page }) => {
+    await page.goto('/driver');
+    await page.getByRole('button', { name: 'DE', exact: true }).click();
+
+    const username = page.locator('#username');
+    const password = page.locator('#password');
+    const loginButton = page.locator('#login-button');
+    await expect(username).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(password).not.toHaveAttribute('aria-invalid', 'true');
+    await expect.poll(() => username.evaluate((input) => (input as HTMLInputElement).validationMessage))
+      .toBe('Dieses Feld ist erforderlich.');
+    await expect.poll(() => password.evaluate((input) => (input as HTMLInputElement).validationMessage))
+      .toBe('Dieses Feld ist erforderlich.');
+
+    await loginButton.click();
+    await expect(username).toHaveAttribute('aria-invalid', 'true');
+    await expect(password).toHaveAttribute('aria-invalid', 'true');
+    await username.fill('James');
+    await expect(username).toHaveAttribute('aria-invalid', 'false');
+    await loginButton.click();
+    await expect.poll(() => password.evaluate((input) => (input as HTMLInputElement).validationMessage))
+      .toBe('Dieses Feld ist erforderlich.');
+
+    await page.getByRole('button', { name: 'EN', exact: true }).click();
+    await expect.poll(() => password.evaluate((input) => (input as HTMLInputElement).validationMessage))
+      .toBe('This field is required.');
+    await page.getByRole('button', { name: 'DE', exact: true }).click();
+    await expect.poll(() => password.evaluate((input) => (input as HTMLInputElement).validationMessage))
+      .toBe('Dieses Feld ist erforderlich.');
   });
 
   test('dispatches new orders to online drivers and allows only one driver to accept', async ({ page }) => {
@@ -1314,7 +1419,8 @@ test.describe('Pulse Logistics pickup orders', () => {
     await page.getByRole('button', { name: 'Proceed to Address' }).click();
     await page.getByLabel('First Name *').fill('Alex3');
     await page.getByLabel('Last Name *').fill('Example');
-    await page.getByLabel('Street & House Number *').fill('Main Street 1');
+    await page.getByLabel('Street *').fill('Main Street');
+    await page.getByLabel('House Number *').fill('1');
     await page.getByLabel('ZIP Code (PLZ) *').fill('10115');
     await page.getByLabel('Mobile Phone Number *').fill('+49 151 12345678');
     await page.getByLabel('IBAN *').fill('DE89370400440532013000');
@@ -1415,7 +1521,8 @@ test.describe('Pulse Logistics pickup orders', () => {
     await page.getByRole('button', { name: 'Proceed to Address' }).click();
     await page.getByLabel('First Name *').fill('Zoë');
     await page.getByLabel('Last Name *').fill('D’Arcy');
-    await page.getByLabel('Street & House Number *').fill('Hauptstraße 12');
+    await page.getByLabel('Street *').fill('Hauptstraße');
+    await page.getByLabel('House Number *').fill('12');
     await page.getByLabel('ZIP Code (PLZ) *').fill('10115');
     await page.getByLabel('Mobile Phone Number *').fill('+49 151 12345678');
     await page.getByLabel('IBAN *').fill('DE89370400440532013000');
