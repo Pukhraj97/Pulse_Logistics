@@ -323,7 +323,7 @@ test.describe('Pulse Logistics pickup orders', () => {
     await expect(page.locator('#username')).toHaveCSS('font-size', '16px');
   });
 
-  test('keeps split address fields aligned on narrow screens', async ({ page }) => {
+  test('stacks split address fields on narrow screens', async ({ page }) => {
     await page.setViewportSize({ width: 338, height: 800 });
     await page.goto('/');
     await page.getByRole('button', { name: 'Hinzufügen' }).click();
@@ -333,7 +333,7 @@ test.describe('Pulse Logistics pickup orders', () => {
       street: document.getElementById('street')!.getBoundingClientRect().top,
       houseNumber: document.getElementById('houseNumber')!.getBoundingClientRect().top,
     }));
-    expect(Math.abs(fieldTops.street - fieldTops.houseNumber)).toBeLessThanOrEqual(1);
+    expect(fieldTops.street).toBeGreaterThan(fieldTops.houseNumber);
   });
 
   test('keeps main page typography consistent and card width responsive', async ({ page }) => {
